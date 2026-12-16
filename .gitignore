@@ -1,0 +1,7 @@
+/target
+profile.toml
+*.pdb
+Thumbs.db
+.DS_Store
+/release
+/dist
