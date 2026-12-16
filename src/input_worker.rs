@@ -1,12 +1,12 @@
-//! The input/translation worker: one dedicated thread, completely separate
+﻿//! The input/translation worker: one dedicated thread, completely separate
 //! from UI rendering.
 //!
-//! * Blocks in `hid_read_timeout` (8 ms) — the kernel wakes it on the next
+//! * Blocks in `hid_read_timeout` (8 ms) â€” the kernel wakes it on the next
 //!   controller report, so an idle-but-connected controller costs ~0% CPU.
-//! * When no controller is present it polls HID enumeration 2–3×/second in
+//! * When no controller is present it polls HID enumeration 2â€“3Ã—/second in
 //!   short interruptible sleeps, so start/stop stays responsive.
 //! * Identical mapped reports are suppressed, so a neutral controller
-//!   (reporting 250–1000 Hz of "nothing changed") costs no ViGEm syscalls.
+//!   (reporting 250â€“1000 Hz of "nothing changed") costs no ViGEm syscalls.
 //! * The UI is only woken (`request_repaint`) when visible state changes:
 //!   connect/disconnect, battery step, error. Never per packet.
 
@@ -18,6 +18,7 @@ use hidapi::{BusType, DeviceInfo, HidApi};
 
 use crate::mapper::{self, Profile};
 use crate::vigem::{VirtualPad, XInputReport};
+use crate::waker::Waker;
 
 pub const SONY_VID: u16 = 0x054C;
 pub const DUALSENSE_PIDS: [u16; 2] = [0x0CE6, 0x0DF2]; // DualSense, DualSense Edge
@@ -144,30 +145,30 @@ fn sleep_checking(stop: &AtomicBool, dur: Duration) -> bool {
 
 // --- small state setters that only wake the UI on an actual change --------
 
-fn notify(ctx: &egui::Context, changed: bool) {
+fn notify(waker: &Waker, changed: bool) {
     if changed {
-        ctx.request_repaint();
+        waker.wake();
     }
 }
 
-fn set_running(shared: &Shared, ctx: &egui::Context, v: bool, vigem_ready: bool) {
+fn set_running(shared: &Shared, waker: &Waker, v: bool, vigem_ready: bool) {
     let mut s = shared.state.lock().unwrap_or_else(|p| p.into_inner());
     let changed = s.running != v || s.vigem_ready != vigem_ready;
     s.running = v;
     s.vigem_ready = vigem_ready;
     drop(s);
-    notify(ctx, changed);
+    notify(waker, changed);
 }
 
-fn set_error(shared: &Shared, ctx: &egui::Context, err: Option<String>) {
+fn set_error(shared: &Shared, waker: &Waker, err: Option<String>) {
     let mut s = shared.state.lock().unwrap_or_else(|p| p.into_inner());
     let changed = s.error != err;
     s.error = err;
     drop(s);
-    notify(ctx, changed);
+    notify(waker, changed);
 }
 
-fn set_connected(shared: &Shared, ctx: &egui::Context, connected: bool, label: &str) {
+fn set_connected(shared: &Shared, waker: &Waker, connected: bool, label: &str) {
     let mut s = shared.state.lock().unwrap_or_else(|p| p.into_inner());
     let changed = s.ds_connected != connected || (connected && s.ds_label != label);
     s.ds_connected = connected;
@@ -181,10 +182,10 @@ fn set_connected(shared: &Shared, ctx: &egui::Context, connected: bool, label: &
         shared.r2_pressure.store(0, Ordering::Relaxed);
     }
     drop(s);
-    notify(ctx, changed);
+    notify(waker, changed);
 }
 
-fn set_battery(shared: &Shared, ctx: &egui::Context, pct: Option<u8>, charging: Option<bool>) {
+fn set_battery(shared: &Shared, waker: &Waker, pct: Option<u8>, charging: Option<bool>) {
     let mut s = shared.state.lock().unwrap_or_else(|p| p.into_inner());
     let changed = s.battery_percent != pct || s.charging != charging;
     if changed {
@@ -192,7 +193,7 @@ fn set_battery(shared: &Shared, ctx: &egui::Context, pct: Option<u8>, charging: 
         s.charging = charging;
     }
     drop(s);
-    notify(ctx, changed);
+    notify(waker, changed);
 }
 
 /// Write a lightbar output report and advance the Bluetooth output sequence
@@ -205,20 +206,20 @@ fn send_lightbar(device: &hidapi::HidDevice, bluetooth: bool, seq: &mut u8, rgb:
 
 // ---------------------------------------------------------------------------
 
-pub fn run(shared: Arc<Shared>, stop: Arc<AtomicBool>, ctx: egui::Context) {
-    set_running(&shared, &ctx, true, false);
-    set_error(&shared, &ctx, None);
+pub fn run(shared: Arc<Shared>, stop: Arc<AtomicBool>, waker: Waker) {
+    set_running(&shared, &waker, true, false);
+    set_error(&shared, &waker, None);
 
     let api = match HidApi::new() {
         Ok(api) => api,
         Err(e) => {
             set_error(
                 &shared,
-                &ctx,
+                &waker,
                 Some(format!("HID subsystem unavailable: {e}")),
             );
             while sleep_checking(&stop, Duration::from_millis(100)) {}
-            set_running(&shared, &ctx, false, false);
+            set_running(&shared, &waker, false, false);
             return;
         }
     };
@@ -236,12 +237,12 @@ pub fn run(shared: Arc<Shared>, stop: Arc<AtomicBool>, ctx: egui::Context) {
                 Ok(p) => {
                     let _ = p.update(XInputReport::default());
                     pad = Some(p);
-                    set_error(&shared, &ctx, None);
-                    set_running(&shared, &ctx, true, true);
+                    set_error(&shared, &waker, None);
+                    set_running(&shared, &waker, true, true);
                 }
                 Err(e) => {
-                    set_error(&shared, &ctx, Some(e));
-                    set_running(&shared, &ctx, true, false);
+                    set_error(&shared, &waker, Some(e));
+                    set_running(&shared, &waker, true, false);
                     // Don't hammer the driver: retry every few seconds, so
                     // installing/repairing ViGEmBus works without a restart.
                     next_pad_attempt = Instant::now() + Duration::from_secs(3);
@@ -252,7 +253,7 @@ pub fn run(shared: Arc<Shared>, stop: Arc<AtomicBool>, ctx: egui::Context) {
         let found = match find_dualsense(&api) {
             Some(f) => f,
             None => {
-                set_connected(&shared, &ctx, false, "");
+                set_connected(&shared, &waker, false, "");
                 if !sleep_checking(&stop, Duration::from_millis(400)) {
                     break 'outer;
                 }
@@ -263,7 +264,7 @@ pub fn run(shared: Arc<Shared>, stop: Arc<AtomicBool>, ctx: egui::Context) {
         let device = match api.open_path(found.info.path()) {
             Ok(d) => d,
             Err(_) => {
-                // Vanished between enumeration and open — next pass retries.
+                // Vanished between enumeration and open â€” next pass retries.
                 if !sleep_checking(&stop, Duration::from_millis(200)) {
                     break 'outer;
                 }
@@ -282,7 +283,7 @@ pub fn run(shared: Arc<Shared>, stop: Arc<AtomicBool>, ctx: egui::Context) {
         // Adaptive triggers stay in the standard off / normal-resistance
         // mode (like DSX's default): the app never programs an effect, and on
         // connect we explicitly send the neutral "effect off" report so any
-        // resistance left active by another app is cleared. Best-effort —
+        // resistance left active by another app is cleared. Best-effort â€”
         // the controller's power-on state is already off.
         let trigger_reset = crate::ds5::neutral_trigger_output_report(bluetooth, out_seq);
         out_seq = (out_seq + 1) & 0x0F;
@@ -299,7 +300,7 @@ pub fn run(shared: Arc<Shared>, stop: Arc<AtomicBool>, ctx: egui::Context) {
         let mut last_lightbar_rgb = cached_profile.lightbar_output_rgb();
         send_lightbar(&device, bluetooth, &mut out_seq, last_lightbar_rgb);
 
-        set_connected(&shared, &ctx, true, &found.label);
+        set_connected(&shared, &waker, true, &found.label);
 
         let mut buf = [0u8; 128];
         let mut last_sent: Option<XInputReport> = None;
@@ -346,7 +347,7 @@ pub fn run(shared: Arc<Shared>, stop: Arc<AtomicBool>, ctx: egui::Context) {
                     shared.l2_pressure.store(ds.l2, Ordering::Relaxed);
                     shared.r2_pressure.store(ds.r2, Ordering::Relaxed);
                     if ds.battery_percent.is_some() || ds.charging.is_some() {
-                        set_battery(&shared, &ctx, ds.battery_percent, ds.charging);
+                        set_battery(&shared, &waker, ds.battery_percent, ds.charging);
                     }
 
                     // No virtual pad yet (driver missing/unusable): keep
@@ -383,14 +384,14 @@ pub fn run(shared: Arc<Shared>, stop: Arc<AtomicBool>, ctx: egui::Context) {
         if let Some(pad) = pad.as_ref() {
             let _ = pad.update(XInputReport::default());
         }
-        set_connected(&shared, &ctx, false, "");
+        set_connected(&shared, &waker, false, "");
         if let Some(code) = update_err {
             set_error(
                 &shared,
-                &ctx,
+                &waker,
                 Some(format!(
                     "Virtual controller update failed: {} ({code:#010X}). \
-                     Retrying — is ViGEmBus still installed?",
+                     Retrying â€” is ViGEmBus still installed?",
                     crate::vigem::error_name(code)
                 )),
             );
@@ -404,7 +405,7 @@ pub fn run(shared: Arc<Shared>, stop: Arc<AtomicBool>, ctx: egui::Context) {
     if let Some(pad) = pad.as_ref() {
         let _ = pad.update(XInputReport::default());
     }
-    set_running(&shared, &ctx, false, false);
+    set_running(&shared, &waker, false, false);
     // `pad` is unregistered and freed on drop, right here on the worker thread.
 }
 

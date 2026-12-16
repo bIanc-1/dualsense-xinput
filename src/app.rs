@@ -1,37 +1,40 @@
-//! Minimalist, card-based dark egui UI, plus the
-//! minimal, easy-to-use borderless tray flyout (see [`crate::flyout`]).
+//! Minimalist, card-based dark egui UI, plus the root logic shared with the
+//! minimal, easy-to-use tray flyout (see [`crate::flyout`]).
 //!
 //! Rendering discipline (the "low resource" half of this app):
-//! * the glow/OpenGL renderer (set in `main.rs`), vsync on, no multisampling;
-//! * no continuous repaint loop — egui redraws on interaction, plus one
-//!   cheap `request_repaint_after(250 ms)` tick while visible so battery /
-//!   connection status stays fresh at ~4 fps;
-//! * while minimized or hidden in the tray, `update` returns immediately
-//!   and requests *no* repaint at all (unless the flyout is open, in which
-//!   case only the flyout's own small viewport repaints). The input worker
-//!   keeps translating; the tray thread (or a worker state change) wakes the
-//!   UI on demand;
-//! * the flyout viewport is created on demand and destroyed when dismissed,
+//! * egui is drawn by a small built-in CPU rasterizer into a softbuffer
+//!   (see `src/render.rs`): no OpenGL/Vulkan driver heap, no shader cache;
+//! * no continuous repaint loop — the UI redraws on interaction or when the
+//!   input worker reports an actual state change (battery, connection,
+//!   error); idle frames cost nothing;
+//! * while minimized or hidden in the tray the event loop sleeps in
+//!   `GetMessageW` (0 % CPU); background threads wake it only when state
+//!   actually changes, and no window is painted;
+//! * the flyout window is created on demand and destroyed when dismissed,
 //!   so a closed flyout costs zero rendering or window overhead.
 
 use std::sync::atomic::Ordering;
 use std::sync::{mpsc, Arc};
-use std::time::Duration;
 
-use eframe::egui::{
-    self, Align, Color32, Context, Layout, Margin, RichText, Stroke, ViewportBuilder,
-    ViewportCommand,
-};
+use egui::{self, Align, Color32, Context, Layout, Margin, RichText, Stroke};
+use winit::window::{Icon, Window};
 
 use crate::config;
 use crate::flyout::{self, FlyoutBridge, FlyoutRequest, LightbarPrefs};
 use crate::input_worker::{self, Shared};
 use crate::mapper::{LightbarColor, Profile, TriggerCurve};
 use crate::tray::{self, TrayAction, TrayHandle};
+use crate::waker::Waker;
 use crate::widgets::{self, ACCENT, BG, FAINT, GREEN, MUTED, ORANGE, RED, TEXT};
 
 /// Margin (logical points) between the flyout and the work-area edges.
 const FLYOUT_SCREEN_MARGIN: f32 = 12.0;
+
+/// Native handles the root app may use to drive the main window.
+pub struct MainCtl {
+    pub window: Arc<Window>,
+    pub waker: Waker,
+}
 
 pub struct App {
     shared: Arc<Shared>,
@@ -44,13 +47,11 @@ pub struct App {
     presets: Vec<Profile>,
     driver_error: Option<String>,
 
-    hidden_to_tray: bool,
-    saw_minimized: bool,
-    force_quit: bool,
+    quit: bool,
     last_tray_status: String,
     save_error: Option<String>,
 
-    // Flyout state (the native window lives only while `flyout_open`).
+    // Flyout state (the native window exists only while `flyout_open`).
     flyout: Arc<FlyoutBridge>,
     flyout_open: bool,
     flyout_pos: (f32, f32),
@@ -61,19 +62,20 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        widgets::install_style(&cc.egui_ctx);
+    pub fn new(ctx: &Context, waker: Waker) -> Self {
+        widgets::install_style(ctx);
 
         let profile = config::load_profile();
         let shared = Arc::new(Shared::new(profile.clone()));
         let flyout = FlyoutBridge::new(
             shared.clone(),
+            waker.clone(),
             profile.lightbar_color,
             profile.lightbar_brightness,
         );
 
         let (tray_tx, tray_rx) = mpsc::channel();
-        let tray = tray::spawn(tray_tx, cc.egui_ctx.clone());
+        let tray = tray::spawn(tray_tx, waker.clone());
 
         // Friendly pre-flight: tell the user *before* they press Start if
         // the ViGEmBus driver is missing. The worker re-checks properly
@@ -90,9 +92,7 @@ impl App {
             profile,
             presets: Profile::presets(),
             driver_error,
-            hidden_to_tray: false,
-            saw_minimized: false,
-            force_quit: false,
+            quit: false,
             last_tray_status: String::new(),
             save_error: None,
             flyout,
@@ -103,14 +103,14 @@ impl App {
         };
 
         if app.driver_error.is_none() {
-            app.start_translation(&cc.egui_ctx);
+            app.start_translation(&waker);
         }
         app
     }
 
     // -- lifecycle --------------------------------------------------------
 
-    fn start_translation(&mut self, ctx: &Context) {
+    fn start_translation(&mut self, waker: &Waker) {
         if self.worker.is_some() {
             return;
         }
@@ -118,10 +118,10 @@ impl App {
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let shared = self.shared.clone();
         let stop_for_thread = stop.clone();
-        let ui_ctx = ctx.clone();
+        let waker_for_thread = waker.clone();
         let handle = std::thread::Builder::new()
             .name("dualsense-input".to_string())
-            .spawn(move || input_worker::run(shared, stop_for_thread, ui_ctx))
+            .spawn(move || input_worker::run(shared, stop_for_thread, waker_for_thread))
             .ok();
         if let Some(handle) = handle {
             self.stop = Some(stop);
@@ -140,17 +140,22 @@ impl App {
         }
     }
 
-    fn toggle_translation(&mut self, ctx: &Context) {
+    fn toggle_translation(&mut self, ctx: &Context, waker: &Waker) {
         if self.worker.is_some() {
             self.stop_translation();
         } else {
-            self.start_translation(ctx);
+            self.start_translation(waker);
         }
+        self.flyout.set_active(self.worker.is_some());
+        if self.flyout_open {
+            self.flyout.request_flyout_repaint();
+        }
+        ctx.request_repaint();
     }
 
     /// Idempotent teardown: stop the worker (unregisters the virtual pad),
     /// shut the tray thread down, persist the profile.
-    fn cleanup(&mut self) {
+    pub fn cleanup(&mut self) {
         self.stop_translation();
         if let Some(tray) = self.tray.take() {
             tray.shutdown();
@@ -160,79 +165,64 @@ impl App {
         }
     }
 
-    fn quit(&mut self, ctx: &Context) {
-        self.force_quit = true;
+    fn quit(&mut self, ctx: &Context, ctl: &MainCtl) {
+        self.quit = true;
         self.flyout_open = false;
         self.cleanup();
-        ctx.send_viewport_cmd(ViewportCommand::Close);
+        let _ = ctl;
+        let _ = ctx;
     }
 
-    fn show_window(&mut self, ctx: &Context) {
-        self.hidden_to_tray = false;
-        self.saw_minimized = false;
-        ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
-        ctx.send_viewport_cmd(ViewportCommand::Visible(true));
-        ctx.send_viewport_cmd(ViewportCommand::Focus);
+    /// Whether the host should end the event loop and exit.
+    pub fn quit_requested(&self) -> bool {
+        self.quit
+    }
+
+    fn show_window(&mut self, ctx: &Context, ctl: &MainCtl) {
+        let _ = ctl.window.set_visible(true);
+        ctl.window.set_minimized(false);
+        ctl.window.focus_window();
         ctx.request_repaint();
     }
 
-    fn hide_to_tray(&mut self, ctx: &Context) {
-        self.hidden_to_tray = true;
-        self.saw_minimized = false;
-        // NOTE: deliberately *minimize* instead of Visible(false).
-        // On Windows, winit only delivers RedrawRequested from WM_PAINT,
-        // and a hidden (WS_VISIBLE off) window never gets WM_PAINT:
-        // eframe then leaves its event loop in Poll state spinning at
-        // 100% CPU, and tray-triggered repaints could never restore the
-        // window. A minimized window keeps WS_VISIBLE set, internal
-        // repaints are delivered, and eframe sleeps after each paint.
-        ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+    pub fn hide_to_tray(&mut self, ctl: &MainCtl) {
+        ctl.window.set_minimized(true);
     }
 
     // -- flyout -----------------------------------------------------------
 
     /// Show the tray flyout anchored to the bottom-right of the work area
     /// (just above the taskbar, near the tray icons). `work_right` and
-    /// `work_bottom` arrive from the tray thread in physical pixels.
-    fn open_flyout(&mut self, ctx: &Context, work_right: i32, work_bottom: i32) {
+    /// `work_bottom` arrive from the tray thread in physical pixels;
+    /// `pixels_per_point` is the window DPI scale.
+    fn open_flyout(&mut self, work_right: i32, work_bottom: i32, pixels_per_point: f32) {
         self.flyout.set_prefs(
             self.profile.lightbar_color,
             self.profile.lightbar_brightness,
         );
-        self.flyout.prepare_open();
-        let ppp = ctx.pixels_per_point().max(1.0);
+        let ppp = pixels_per_point.max(1.0);
         let x = (work_right as f32 / ppp - flyout::WIDTH - FLYOUT_SCREEN_MARGIN).max(0.0);
         let y = (work_bottom as f32 / ppp - flyout::HEIGHT - FLYOUT_SCREEN_MARGIN).max(0.0);
         self.flyout_pos = (x, y);
         self.flyout_open = true;
         self.flyout.set_active(self.worker.is_some());
-        ctx.request_repaint();
+        self.flyout.request_flyout_repaint();
     }
 
-    fn close_flyout(&mut self) {
+    pub fn close_flyout(&mut self) {
         self.flyout_open = false;
     }
 
-    /// Keep the deferred flyout viewport alive while open. The flyout's own
-    /// callback paints and handles input independently of the main window.
-    fn show_flyout(&self, ctx: &Context) {
-        if !self.flyout_open {
-            return;
-        }
-        self.flyout.set_active(self.worker.is_some());
-        let builder = ViewportBuilder::default()
-            .with_title(flyout::WINDOW_TITLE)
-            .with_inner_size([flyout::WIDTH, flyout::HEIGHT])
-            .with_position(egui::pos2(self.flyout_pos.0, self.flyout_pos.1))
-            .with_decorations(false)
-            .with_resizable(false)
-            .with_taskbar(false)
-            .with_always_on_top()
-            .with_active(true);
-        let bridge = self.flyout.clone();
-        ctx.show_viewport_deferred(flyout::viewport_id(), builder, move |ctx, class| {
-            flyout::render(ctx, class, bridge.clone());
-        });
+    pub fn flyout_open(&self) -> bool {
+        self.flyout_open
+    }
+
+    pub fn flyout_pos(&self) -> (f32, f32) {
+        self.flyout_pos
+    }
+
+    pub fn flyout_bridge(&self) -> &Arc<FlyoutBridge> {
+        &self.flyout
     }
 
     // -- tray -------------------------------------------------------------
@@ -280,8 +270,9 @@ impl App {
             Err(e) => self.save_error = Some(e.to_string()),
         }
         if self.flyout_open {
-            ctx.request_repaint_of(flyout::viewport_id());
+            self.flyout.request_flyout_repaint();
         }
+        ctx.request_repaint();
     }
 }
 
@@ -334,25 +325,28 @@ fn lightbar_row(ui: &mut egui::Ui, profile: &mut Profile) -> bool {
     changed
 }
 
-impl eframe::App for App {
-    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
-        // 1. Requests coming from the flyout viewport (toggle, lightbar,
+impl App {
+    /// Headless root logic: flyout requests, tray actions and tray status.
+    /// Runs for every wake-up, even while the main window is minimized and
+    /// nothing is painted.
+    pub fn tick(&mut self, ctx: &Context, ctl: &MainCtl) {
+        // 1. Requests coming from the flyout window (toggle, lightbar,
         //    Open Settings, Quit, auto-dismiss on focus loss).
         let mut settings_changed = false;
         for req in self.flyout.take_requests() {
             match req {
                 FlyoutRequest::ToggleTranslation => {
-                    self.toggle_translation(ctx);
+                    self.toggle_translation(ctx, &ctl.waker);
                     if self.flyout_open {
-                        ctx.request_repaint_of(flyout::viewport_id());
+                        self.flyout.request_flyout_repaint();
                     }
                 }
                 FlyoutRequest::ShowMain => {
                     self.close_flyout();
-                    self.show_window(ctx);
+                    self.show_window(ctx, ctl);
                 }
                 FlyoutRequest::Quit => {
-                    self.quit(ctx);
+                    self.quit(ctx, ctl);
                     return;
                 }
                 FlyoutRequest::SetLightbar(prefs) => {
@@ -375,17 +369,14 @@ impl eframe::App for App {
             }
         }
         // Apply and persist flyout-driven edits right away — even while the
-        // main window is hidden in the tray (where we return early below and
-        // never reach the main-window render path). This also broadcasts the
-        // new profile to the worker so lightbar changes reach the controller
+        // main window is hidden in the tray. This also broadcasts the new
+        // profile to the worker so lightbar changes reach the controller
         // immediately.
         if settings_changed {
             self.persist_profile(ctx);
-            settings_changed = false;
         }
 
-        // 2. Tray actions (toggle the flyout). Handled even while the main
-        //    window is hidden in the tray.
+        // 2. Tray actions (toggle the flyout).
         let mut tray_toggle: Option<(i32, i32)> = None;
         while let Ok(action) = self.tray_rx.try_recv() {
             match action {
@@ -402,53 +393,20 @@ impl eframe::App for App {
             } else if !self.flyout.dismissed_recently() {
                 // The dismiss-on-focus-loss from *this* click may already
                 // have run; don't immediately reopen in that case.
-                self.open_flyout(ctx, work_right, work_bottom);
+                self.open_flyout(work_right, work_bottom, ctl.window.scale_factor() as f32);
             }
         }
 
         // Keep the tray tooltip / icon in sync with On/Off state even when
         // the window is hidden or minimized.
         self.sync_tray();
+    }
 
-        // 3. Main window lifecycle: X button minimizes to tray instead of
-        //    exiting, unless the user really asked the app to quit.
-        let (close_requested, minimized) = ctx.input(|i| {
-            let v = i.viewport();
-            (v.close_requested(), v.minimized.unwrap_or(false))
-        });
-        if close_requested && !self.force_quit {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.hide_to_tray(ctx);
-        }
-
-        // 4. Keep the flyout viewport alive while open, even if the main
-        //    window is minimized in the tray. It is a separate native window
-        //    and paints independently, so the tray flyout stays fully usable
-        //    without waking the main window's render loop.
-        self.show_flyout(ctx);
-
-        // 5. Hidden or minimized: do no rendering work. The worker and tray
-        //    threads keep running; either can wake us with request_repaint()
-        //    when something changes. If the user restored us from the
-        //    taskbar while tray-minimized, drop the tray-hidden flag.
-        if self.hidden_to_tray && !minimized && self.saw_minimized {
-            self.hidden_to_tray = false;
-            self.saw_minimized = false;
-        }
-        if self.hidden_to_tray || minimized {
-            if minimized {
-                self.saw_minimized = true;
-            }
-            // No repaint requested here: the event loop sleeps until the
-            // tray thread, the input worker, the flyout, or the OS wakes it.
-            return;
-        }
-
-        // 6. Visible: one cheap periodic tick for status/battery freshness.
-        ctx.request_repaint_after(Duration::from_millis(250));
-
+    /// Paint the main window (only called while it is visible on screen).
+    pub fn ui(&mut self, ctx: &Context, ctl: &MainCtl) {
         let state = self.shared.snapshot();
         let translating = self.worker.is_some();
+        let mut settings_changed = false;
 
         egui::CentralPanel::default()
             .frame(
@@ -558,7 +516,7 @@ impl eframe::App for App {
                             )
                             .clicked()
                             {
-                                self.toggle_translation(ctx);
+                                self.toggle_translation(ctx, &ctl.waker);
                             }
                         });
 
@@ -670,11 +628,11 @@ impl eframe::App for App {
                         // -- Quiet footer actions -----------------------------
                         ui.horizontal(|ui| {
                             if widgets::text_button(ui, "Minimize to Tray", 12.5, MUTED).clicked() {
-                                self.hide_to_tray(ctx);
+                                self.hide_to_tray(ctl);
                             }
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if widgets::text_button(ui, "Quit", 12.5, MUTED).clicked() {
-                                    self.quit(ctx);
+                                    self.quit(ctx, ctl);
                                 }
                             });
                         });
@@ -696,14 +654,10 @@ impl eframe::App for App {
         // right away instead of waiting for the next tick.
         self.sync_tray();
     }
-
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.cleanup();
-    }
 }
 
 /// Procedural 64×64 window icon (gamepad silhouette) — no bundled asset.
-pub fn window_icon() -> egui::IconData {
+pub fn window_icon() -> Option<Icon> {
     let (w, h) = (64u32, 64u32);
     let mut rgba = vec![0u8; (w * h * 4) as usize];
     let inside = |x: i32, y: i32| {
@@ -744,9 +698,5 @@ pub fn window_icon() -> egui::IconData {
             rgba[i + 3] = a;
         }
     }
-    egui::IconData {
-        rgba,
-        width: w,
-        height: h,
-    }
+    Icon::from_rgba(rgba, w, h).ok()
 }

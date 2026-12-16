@@ -3,7 +3,7 @@
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6)
 ![Rust](https://img.shields.io/badge/rust-1.74%2B-orange)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Renderer](https://img.shields.io/badge/renderer-egui%20%2B%20glow-blueviolet)
+![Renderer](https://img.shields.io/badge/renderer-egui%20%2B%20softbuffer-blueviolet)
 
 A lightweight Windows translator that turns a PlayStation **DualSense** (or
 DualSense Edge) controller — over **USB or Bluetooth** — into a virtual
@@ -50,9 +50,9 @@ DualSense (HID) ──► input thread ──► mapping/profiles ──► ViGE
   *Quit*. Closes on focus loss and is destroyed while hidden (zero idle cost).
 - **Profiles** — presets for deadzones/trigger response, saved to
   `%APPDATA%\DualSenseXInput\profile.toml` along with your lightbar choice.
-- **Very low resource usage** — event-driven rendering, OpenGL (`glow`)
-  instead of wgpu, ~4 fps status tick only while visible, and no rendering at
-  all while minimized/tray-hidden.
+- **Very low resource usage** — event-driven rendering with a tiny CPU
+  software rasterizer (`egui` + `softbuffer`, no GPU/OpenGL/Vulkan driver),
+  and no rendering at all while minimized or hidden in the tray.
 
 ## Download & install (prebuilt)
 
@@ -168,9 +168,9 @@ presets keeps your current lightbar color and brightness.
 | Resource | How |
 |---|---|
 | **CPU** | The input thread blocks in the kernel on `hid_read_timeout(8 ms)` — it wakes per controller report, never spins. Unchanged reports are dropped before reaching ViGEm, so a resting controller costs no extra syscalls. With no controller, enumeration runs a few times per second in interruptible sleeps. |
-| **GPU** | egui's **glow** (OpenGL) renderer instead of wgpu — no Vulkan/DX12 device, shader pipeline, or extra VRAM. VSync on, multisampling off. |
-| **Rendering** | Event-driven: egui redraws on interaction plus one 250 ms status tick while visible (~4 fps idle). Minimized or tray-hidden, rendering stops entirely (`request_repaint` is never called) while translation continues. The tray flyout is a separate deferred viewport created only when opened and destroyed when dismissed — a closed flyout has no window and zero rendering cost. |
-| **RAM / binary** | Release profile: LTO + `strip`. Dependencies are deliberately few — `eframe`/`egui` (glow), `hidapi`, `serde` + `toml`. The tray and ViGEm client are hand-written Win32 FFI (no `tray-icon`/`muda`, no ViGEm wrapper crate), and `ViGEmClient.dll` is loaded dynamically so the app still starts — with a clear error — if the driver is missing. |
+| **GPU** | None. egui's tessellated meshes are rasterized on the CPU into a `softbuffer` (see `src/render.rs`) and presented with GDI — no OpenGL/Vulkan driver heap, no shader cache, no VRAM, and it works on any Windows machine (including VMs and remote sessions). |
+| **Rendering** | Fully event-driven: the UI redraws only on interaction or when the input worker reports a real state change (battery, connection, error). While minimized or hidden in the tray, the UI thread blocks in `GetMessageW` at 0 % CPU while translation continues. The tray flyout is a separate native window created only when opened and destroyed when dismissed, refreshing status at ~3 fps while visible — a closed flyout has no window and zero cost. |
+| **RAM / binary** | ~23 MB working set at launch (~27 MB with the flyout open) and ~8 MB private bytes — down from 100+ MB with a GPU backend. Release profile: LTO + `strip`. Dependencies are deliberately few — `egui` + `egui-winit` + `winit` + `softbuffer`, `hidapi`, `serde` + `toml`. The tray and ViGEm client are hand-written Win32 FFI (no `tray-icon`/`muda`, no ViGEm wrapper crate), and `ViGEmClient.dll` is loaded dynamically so the app still starts — with a clear error — if the driver is missing. |
 | **Threads** | Exactly three: UI (egui/winit, also paints the flyout), input worker, tray message loop. All sleep when idle. |
 
 ## Build from source
@@ -207,7 +207,10 @@ cargo test -- --ignored lightbar_report_is_accepted_by_hardware
 
 ```
 src/
-  main.rs         entry point, window/native options (glow, vsync)
+  main.rs         entry point (module wiring, windows subsystem)
+  host.rs         winit event-loop host: main window + on-demand flyout window
+  render.rs       CPU rasterizer for egui meshes into a softbuffer (no GPU driver)
+  waker.rs        coalescing cross-thread wake-up handle for the event loop
   app.rs          main window UI, flyout/tray orchestration, lifecycle, persistence
   widgets.rs      palette, G2 squircle shapes + custom controls shared by both UIs
   flyout.rs       borderless tray flyout viewport, bridge, DWM chrome

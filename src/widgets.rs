@@ -10,8 +10,8 @@
 
 use std::ops::RangeInclusive;
 
-use eframe::egui::epaint::{PathShape, PathStroke};
-use eframe::egui::{
+use egui::epaint::{PathShape, PathStroke};
+use egui::{
     self, Align, Color32, Context, CursorIcon, FontId, Layout, Margin, Painter, Pos2, Rect,
     Response, Rounding, Sense, Shape, Stroke, Ui, Vec2,
 };

@@ -15,6 +15,8 @@
 use std::sync::{mpsc::Sender, Mutex, OnceLock};
 use std::thread::JoinHandle;
 
+use crate::waker::Waker;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayAction {
     /// Left- or right-click on the tray icon. `work_right` / `work_bottom`
@@ -39,7 +41,7 @@ struct TrayState {
 }
 
 static ACTION_TX: OnceLock<Mutex<Sender<TrayAction>>> = OnceLock::new();
-static UI_CTX: OnceLock<egui::Context> = OnceLock::new();
+static WAKER: OnceLock<Waker> = OnceLock::new();
 static TRAY_HWND: Mutex<usize> = Mutex::new(0);
 static STATE: Mutex<Option<TrayState>> = Mutex::new(None);
 /// `(icon_on, icon_off)` HICON handles owned by the tray thread.
@@ -98,9 +100,9 @@ fn send_action(action: TrayAction) {
     if let Some(tx) = ACTION_TX.get() {
         let _ = tx.lock().unwrap_or_else(|p| p.into_inner()).send(action);
     }
-    if let Some(ctx) = UI_CTX.get() {
+    if let Some(waker) = WAKER.get() {
         // Wake the UI even when the window is hidden in the tray.
-        ctx.request_repaint_of(egui::ViewportId::ROOT);
+        waker.wake();
     }
 }
 
@@ -127,9 +129,9 @@ impl TrayHandle {
     }
 }
 
-pub fn spawn(tx: Sender<TrayAction>, ctx: egui::Context) -> Option<TrayHandle> {
+pub fn spawn(tx: Sender<TrayAction>, waker: Waker) -> Option<TrayHandle> {
     let _ = ACTION_TX.set(Mutex::new(tx));
-    let _ = UI_CTX.set(ctx);
+    let _ = WAKER.set(waker);
     let thread = std::thread::Builder::new()
         .name("tray".to_string())
         .spawn(thread_main)

@@ -1,45 +1,41 @@
-//! Minimal, easy-to-use, borderless dark tray flyout rendered as a deferred egui
-//! viewport.
+//! Minimal, easy-to-use, borderless dark tray flyout.
 //!
-//! The native window exists only while the flyout is open: the root `App`
-//! calls `show_viewport_deferred` each frame while `flyout_open` is true and
-//! simply stops calling it when closed, at which point eframe destroys the
-//! window. No idle rendering, repaint timer or hidden HWND remains.
+//! The flyout's native window is created on demand by the host event loop
+//! (see `host.rs`) and destroyed when dismissed — no idle rendering, repaint
+//! timer or hidden window remains.
 //!
-//! All state crosses between the flyout and the root app through
+//! All state crosses between the flyout window and the root app through
 //! [`FlyoutBridge`] (atomics + tiny mutex-guarded queues) and the input worker
-//! state in [`Shared`]. The flyout asks for a 300 ms status refresh only while
+//! state in [`Shared`]. The flyout refreshes status every 300 ms only while
 //! visible.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use eframe::egui::{
+use egui::{
     self, Align, Align2, Color32, Context, CursorIcon, FontId, Layout, Margin, Pos2, Rect,
-    RichText, Sense, Stroke, Ui, Vec2, ViewportClass,
+    RichText, Sense, Stroke, Ui, Vec2,
 };
 
 use crate::input_worker::Shared;
 use crate::mapper::LightbarColor;
+use crate::waker::Waker;
 use crate::widgets::{self, BG, CARD_BORDER, FAINT, FIELD, FIELD_HOVER, GREEN, MUTED, RED, TEXT};
 
-// -- Viewport geometry ------------------------------------------------------
+// -- Window geometry --------------------------------------------------------
 
 pub const WINDOW_TITLE: &str = "DualSense Flyout";
 /// Logical (point) size of the flyout. Height is measured to fit the content
 /// exactly (no scrollbar, no dead space).
 pub const WIDTH: f32 = 300.0;
 pub const HEIGHT: f32 = 342.0;
-const REFRESH_MS: u64 = 300;
+/// Status refresh interval while the flyout is open (~3 fps).
+pub const REFRESH_MS: u64 = 300;
 /// A click on the tray icon first takes focus away from the flyout (focus-loss
 /// dismiss) and then delivers the tray click. Within this window that click is
 /// treated as the "toggle off" half of the same gesture instead of reopening.
 const DISMISS_GUARD_MS: u64 = 320;
-
-pub fn viewport_id() -> egui::ViewportId {
-    egui::ViewportId::from_hash_of("dsx_tray_flyout")
-}
 
 // -- Shared bridge ----------------------------------------------------------
 
@@ -60,32 +56,43 @@ pub enum FlyoutRequest {
 
 pub struct FlyoutBridge {
     shared: Arc<Shared>,
+    waker: Waker,
     active: AtomicBool,
     prefs: Mutex<LightbarPrefs>,
     requests: Mutex<Vec<FlyoutRequest>>,
-    focused_once: AtomicBool,
-    dwm_applied: AtomicBool,
+    repaint_flyout: AtomicBool,
     last_dismiss: Mutex<Option<Instant>>,
 }
 
 impl FlyoutBridge {
-    pub fn new(shared: Arc<Shared>, color: LightbarColor, brightness: u8) -> Arc<Self> {
+    pub fn new(
+        shared: Arc<Shared>,
+        waker: Waker,
+        color: LightbarColor,
+        brightness: u8,
+    ) -> Arc<Self> {
         Arc::new(Self {
             shared,
+            waker,
             active: AtomicBool::new(false),
             prefs: Mutex::new(LightbarPrefs {
                 color,
                 brightness: brightness.min(100),
             }),
             requests: Mutex::new(Vec::new()),
-            focused_once: AtomicBool::new(false),
-            dwm_applied: AtomicBool::new(false),
+            repaint_flyout: AtomicBool::new(false),
             last_dismiss: Mutex::new(None),
         })
     }
 
+    pub fn active(&self) -> bool {
+        self.active.load(Ordering::Relaxed)
+    }
+
     pub fn set_active(&self, active: bool) {
-        self.active.store(active, Ordering::Relaxed);
+        if self.active.swap(active, Ordering::Relaxed) != active {
+            self.request_flyout_repaint();
+        }
     }
 
     pub fn set_prefs(&self, color: LightbarColor, brightness: u8) {
@@ -103,22 +110,26 @@ impl FlyoutBridge {
         *self.prefs.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn push_request(&self, req: FlyoutRequest) {
+    /// Ask the host to repaint the flyout window on its next loop turn.
+    pub fn request_flyout_repaint(&self) {
+        self.repaint_flyout.store(true, Ordering::Release);
+    }
+
+    pub fn take_flyout_repaint(&self) -> bool {
+        self.repaint_flyout.swap(false, Ordering::AcqRel)
+    }
+
+    pub fn push_request(&self, req: FlyoutRequest) {
         self.requests
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .push(req);
+        self.waker.wake();
     }
 
     /// Drain every request queued by the flyout since the last root frame.
     pub fn take_requests(&self) -> Vec<FlyoutRequest> {
         std::mem::take(&mut *self.requests.lock().unwrap_or_else(|e| e.into_inner()))
-    }
-
-    /// Called by the root right before showing the viewport for a new session.
-    pub fn prepare_open(&self) {
-        self.focused_once.store(false, Ordering::Relaxed);
-        self.dwm_applied.store(false, Ordering::Relaxed);
     }
 
     pub fn record_dismiss(&self) {
@@ -134,32 +145,22 @@ impl FlyoutBridge {
     }
 }
 
-fn wake_root(ctx: &Context) {
-    ctx.request_repaint_of(egui::ViewportId::ROOT);
-    // Optimistic repaint of the flyout itself (e.g. a swatch highlight).
-    ctx.request_repaint();
-}
-
 // -- Win11 rounded corners / frame tint (best effort) ----------------------
 
+/// Apply rounded corners, dark frame and a 1px border matching the UI to the
+/// borderless flyout window. `hwnd` is the native window handle.
 #[cfg(windows)]
-fn apply_window_chrome() -> bool {
+pub fn apply_window_chrome(hwnd: *mut std::ffi::c_void) {
     use windows_sys::Win32::Graphics::Dwm::{
         DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
         DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     };
-    use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
-    let title: Vec<u16> = WINDOW_TITLE
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
-    // SAFETY: title is a NUL-terminated UTF-16 buffer for the duration of the
-    // call; attribute pointers reference stack values of the given size.
+    if hwnd.is_null() {
+        return;
+    }
+    // SAFETY: `hwnd` is our own live top-level window; attribute pointers
+    // reference stack values of the stated size.
     unsafe {
-        let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
-        if hwnd.is_null() {
-            return false;
-        }
         let pref: i32 = DWMWCP_ROUND;
         let hr = DwmSetWindowAttribute(
             hwnd,
@@ -184,73 +185,29 @@ fn apply_window_chrome() -> bool {
                 std::mem::size_of::<u32>() as u32,
             );
         }
-        // Even if the OS build does not support the attributes, don't retry.
-        true
     }
 }
 
 #[cfg(not(windows))]
-fn apply_window_chrome() -> bool {
-    true
-}
+pub fn apply_window_chrome(_hwnd: *mut std::ffi::c_void) {}
 
-// -- Viewport callback ------------------------------------------------------
+// -- Drawing ----------------------------------------------------------------
 
-/// Called by eframe whenever the flyout viewport needs to paint or react.
-pub fn render(ctx: &Context, class: ViewportClass, bridge: Arc<FlyoutBridge>) {
-    if !bridge.dwm_applied.load(Ordering::Relaxed) && apply_window_chrome() {
-        bridge.dwm_applied.store(true, Ordering::Relaxed);
-    }
-
-    // Close on focus loss (click outside / taskbar click) or an explicit close
-    // request. `focused_once` avoids dismissing before the new window has
-    // received focus for the first time.
-    let focused = ctx.input(|i| i.viewport().focused);
-    if focused == Some(true) {
-        bridge.focused_once.store(true, Ordering::Relaxed);
-    }
-    let close_requested = ctx.input(|i| i.viewport().close_requested());
-    let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-    if close_requested
-        || escape
-        || (bridge.focused_once.load(Ordering::Relaxed) && focused == Some(false))
-    {
-        bridge.push_request(FlyoutRequest::Dismiss);
-        ctx.request_repaint_of(egui::ViewportId::ROOT);
-    }
-
-    // Only while open: keep battery/connection/translation state fresh at a
-    // relaxed ~3 fps. Nothing is scheduled once the viewport is destroyed.
-    ctx.request_repaint_after(Duration::from_millis(REFRESH_MS));
-
-    match class {
-        ViewportClass::Deferred => {
-            egui::CentralPanel::default()
-                .frame(
-                    egui::Frame::none()
-                        .fill(BG)
-                        .inner_margin(Margin::same(14.0)),
-                )
-                .show(ctx, |ui| content(ui, &bridge));
-        }
-        _ => {
-            // Fallback for backends without multi-viewport support: an
-            // undecorated floating window inside the parent viewport.
-            egui::Window::new(WINDOW_TITLE)
-                .title_bar(false)
-                .resizable(false)
-                .collapsible(false)
-                .fixed_size(Vec2::new(WIDTH, HEIGHT))
-                .show(ctx, |ui| content(ui, &bridge));
-        }
-    }
+/// Paint the flyout into `ctx` (a context dedicated to the flyout window).
+pub fn draw(ctx: &Context, bridge: &Arc<FlyoutBridge>) {
+    egui::CentralPanel::default()
+        .frame(
+            egui::Frame::none()
+                .fill(BG)
+                .inner_margin(Margin::same(14.0)),
+        )
+        .show(ctx, |ui| content(ui, bridge));
 }
 
 fn content(ui: &mut Ui, bridge: &Arc<FlyoutBridge>) {
     let state = bridge.shared.snapshot();
-    let active = bridge.active.load(Ordering::Relaxed);
+    let active = bridge.active();
     let mut prefs = bridge.prefs();
-    let ctx = ui.ctx().clone();
     let connected = state.ds_connected;
 
     // -- Header: device name + connection / battery subtitle ----------------
@@ -347,7 +304,7 @@ fn content(ui: &mut Ui, bridge: &Arc<FlyoutBridge>) {
     }
     if row_resp.clicked() {
         bridge.push_request(FlyoutRequest::ToggleTranslation);
-        wake_root(&ctx);
+        bridge.request_flyout_repaint();
     }
 
     // -- Lightbar: presets + brightness -------------------------------------
@@ -374,7 +331,7 @@ fn content(ui: &mut Ui, bridge: &Arc<FlyoutBridge>) {
                 prefs.color = color;
                 bridge.set_prefs(prefs.color, prefs.brightness);
                 bridge.push_request(FlyoutRequest::SetLightbar(prefs));
-                wake_root(&ctx);
+                bridge.request_flyout_repaint();
             }
         }
     });
@@ -386,7 +343,7 @@ fn content(ui: &mut Ui, bridge: &Arc<FlyoutBridge>) {
             prefs.brightness = b;
             bridge.set_prefs(prefs.color, prefs.brightness);
             bridge.push_request(FlyoutRequest::SetLightbar(prefs));
-            wake_root(&ctx);
+            bridge.request_flyout_repaint();
         }
     }
 
@@ -420,7 +377,6 @@ fn content(ui: &mut Ui, bridge: &Arc<FlyoutBridge>) {
     }
     if open_resp.clicked() {
         bridge.push_request(FlyoutRequest::ShowMain);
-        wake_root(&ctx);
     }
 
     ui.add_space(10.0);
@@ -447,6 +403,5 @@ fn content(ui: &mut Ui, bridge: &Arc<FlyoutBridge>) {
     }
     if quit_resp.clicked() {
         bridge.push_request(FlyoutRequest::Quit);
-        wake_root(&ctx);
     }
 }
