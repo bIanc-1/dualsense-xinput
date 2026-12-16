@@ -1,4 +1,4 @@
-﻿//! The input/translation worker: one dedicated thread, completely separate
+//! The input/translation worker: one dedicated thread, completely separate
 //! from UI rendering.
 //!
 //! * Blocks in `hid_read_timeout` (8 ms) â€” the kernel wakes it on the next
@@ -281,7 +281,7 @@ pub fn run(shared: Arc<Shared>, stop: Arc<AtomicBool>, waker: Waker) {
         let mut out_seq: u8 = 0;
 
         // Adaptive triggers stay in the standard off / normal-resistance
-        // mode (like DSX's default): the app never programs an effect, and on
+        // mode (the default): the app never programs an effect, and on
         // connect we explicitly send the neutral "effect off" report so any
         // resistance left active by another app is cleared. Best-effort â€”
         // the controller's power-on state is already off.

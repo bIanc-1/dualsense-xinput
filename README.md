@@ -7,8 +7,8 @@
 
 A lightweight Windows translator that turns a PlayStation **DualSense** (or
 DualSense Edge) controller — over **USB or Bluetooth** — into a virtual
-**XInput** controller via [ViGEmBus](https://vigem.org), in the spirit of DSX
-but built to sip resources: **around 5 MB of RAM**, Rust + egui with a
+**XInput** controller via [ViGEmBus](https://vigem.org), a focused, lightweight
+alternative built to sip resources: **around 5 MB of RAM**, Rust + egui with a
 tiny CPU software renderer, one small input thread, event-driven
 rendering, a minimal, easy-to-use tray flyout, and real-time DualSense
 lightbar control.
@@ -234,11 +234,11 @@ ViGEmClient.LICENSE.txt
 | *"vigem_connect failed: VIGEM_ERROR_BUS_NOT_FOUND"* | ViGEmBus driver missing or not started — install/repair ViGEmBus 1.17+ (1.22.0 works). Device Manager shows it as *Nefarius Virtual Gamepad Emulation Bus*. The worker retries every 3 s, so no restart is needed after installing. |
 | *"missing export …"* | A wrong or 32-bit `ViGEmClient.dll` is next to the exe. Use the x64 DLL from this repository/release zip. |
 | Virtual pad never appears in games | Translation must be started (autostart only fires when the driver probe passes). Check `joy.cpl` shows an XInput controller. |
-| DualSense not detected | Try USB first (most reliable). For Bluetooth: pair in Windows Settings → Bluetooth, wake the pad with the PS button, and make sure no other app (Steam Input, DSX…) has it open exclusively. |
+| DualSense not detected | Try USB first (most reliable). For Bluetooth: pair in Windows Settings → Bluetooth, wake the pad with the PS button, and make sure no other app (Steam Input, etc.) has it open exclusively. |
 | Sticks drift | Raise the stick deadzone slider, or pick the *Relaxed* profile. |
 | Trigger acts too early/late | The default is exact 1:1 analog pass-through (threshold 0.0, linear). Only if you changed *Trigger threshold* / *Trigger curve* does any reshaping apply — set threshold back to 0.0 and curve to Linear for natural behaviour. |
 | Battery shows "--" / not reported | Short/minimal Bluetooth reports carry no battery byte; USB and full-rate BT reports do. |
-| Lightbar doesn't change | Choose a preset dot and drag the brightness slider in the Settings card or tray flyout; `Off` (or 0 %) turns it dark. Close other tools that also write DualSense output reports (DSX, Steam Input, etc.) if they fight over the device. |
+| Lightbar doesn't change | Choose a preset dot and drag the brightness slider in the Settings card or tray flyout; `Off` (or 0 %) turns it dark. Close other tools that also write DualSense output reports (Steam Input, etc.) if they fight over the device. |
 | Build fails with `link.exe not found` | Install VS Build Tools with the C++ workload — see Prerequisites. |
 | App seems "hung" while minimized/tray | That's by design: the UI thread sleeps; only the input thread works. Click the tray icon and choose *Open Settings* (or click the taskbar button) to restore. |
 

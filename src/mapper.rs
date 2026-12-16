@@ -183,7 +183,7 @@ fn default_dz() -> f32 {
     0.12
 }
 /// No trigger deadzone by default: light touches register immediately and
-/// the analog value is passed through 1:1 (DSX-style natural triggers).
+/// the analog value is passed through 1:1 (natural triggers).
 fn default_trigger_threshold() -> f32 {
     0.0
 }
@@ -406,7 +406,7 @@ fn map_stick(x_raw: u8, y_raw: u8, deadzone: f32, flip_y: bool) -> (i16, i16) {
 ///
 /// With the default settings (threshold `0.0`, linear curve) this is an exact
 /// 1:1 pass-through of the 8-bit analog value — no deadzone, no rescaling,
-/// no snapping of partial pulls to 0 or 255 — matching DSX's default natural
+/// no snapping of partial pulls to 0 or 255 — matching the default natural
 /// trigger behaviour. The digital click bit (`l2_btn`/`r2_btn`) is not used
 /// here: it only flips at the end of travel and the analog byte is the
 /// authoritative pressure, so a partial pull is never forced to 255.
