@@ -3,7 +3,7 @@
 //! A tiny dedicated thread owns a hidden message window and blocks in
 //! `GetMessageW` — zero CPU while idle. It only wakes to (a) forward a
 //! left/right-click on the icon to the UI thread, which toggles the compact
-//! G HUB-style flyout, (b) refresh the tooltip / icon when translation turns
+//! minimal, easy-to-use tray flyout, (b) refresh the tooltip / icon when translation turns
 //! On/Off, or (c) quit. Clicking the icon also reports the current work area
 //! (excluding the taskbar) in physical pixels so the flyout can be placed
 //! right above the tray area.

@@ -1,4 +1,4 @@
-//! Borderless, dark tray flyout ("G HUB style") rendered as a deferred egui
+//! Minimal, easy-to-use, borderless dark tray flyout rendered as a deferred egui
 //! viewport.
 //!
 //! The native window exists only while the flyout is open: the root `App`

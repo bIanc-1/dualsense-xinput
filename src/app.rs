@@ -1,5 +1,5 @@
-//! egui UI: minimal, card-based, Apple Control Center inspired, plus the
-//! G HUB-style borderless tray flyout (see [`crate::flyout`]).
+//! Minimalist, card-based dark egui UI, plus the
+//! minimal, easy-to-use borderless tray flyout (see [`crate::flyout`]).
 //!
 //! Rendering discipline (the "low resource" half of this app):
 //! * the glow/OpenGL renderer (set in `main.rs`), vsync on, no multisampling;

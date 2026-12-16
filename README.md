@@ -9,7 +9,7 @@ A lightweight Windows translator that turns a PlayStation **DualSense** (or
 DualSense Edge) controller — over **USB or Bluetooth** — into a virtual
 **Xbox 360** controller via [ViGEmBus](https://vigem.org), in the spirit of DSX
 but built to sip resources: Rust + egui, one small input thread, event-driven
-rendering, a borderless G HUB-style tray flyout, and real-time DualSense
+rendering, a minimal, easy-to-use tray flyout, and real-time DualSense
 lightbar control.
 
 ```
@@ -41,10 +41,10 @@ DualSense (HID) ──► input thread ──► mapping/profiles ──► ViGE
   Purple / Orange and a 0–100 % brightness; applied in real time over HID
   output reports (`0x02` on USB, `0x31` with `0xA2`-seeded CRC-32 on
   Bluetooth) without touching rumble or adaptive-trigger state.
-- **Apple-style minimalist UI** — dark, compact window with G2
+- **Minimalist UI** — dark, compact window with G2
   continuous-curvature (squircle) cards, buttons, sliders, toggles, dropdowns
   and color swatches, plus subtle 1 px borders.
-- **G HUB-style tray flyout** — click the tray icon for a borderless dark
+- **Minimal, easy-to-use tray** — click the tray icon for a borderless dark
   popup above the taskbar with connection/battery status, a one-click
   translation toggle, lightbar presets + brightness, *Open Settings* and
   *Quit*. Closes on focus loss and is destroyed while hidden (zero idle cost).
@@ -260,6 +260,6 @@ ViGEmClient.LICENSE.txt
   [`ViGEmClient.LICENSE.txt`](ViGEmClient.LICENSE.txt).
 - **ViGEmBus driver:** installed separately by the user from
   <https://vigem.org>.
-- Not affiliated with Sony Interactive Entertainment, Microsoft, or Logitech.
+- Not affiliated with Sony Interactive Entertainment or Microsoft.
   DualSense, PlayStation, Xbox and Windows are trademarks of their respective
   owners.

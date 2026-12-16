@@ -5,7 +5,7 @@
 //! Every rounded surface here is drawn as a superellipse-cornered rectangle
 //! (`|x/r|^n + |y/r|^n = 1` corner arcs with `n = 4`). Unlike circular-arc
 //! rounding, the curvature eases to zero where each corner meets a straight
-//! edge — Apple's "continuous curvature" (G2) look — with no animation or
+//! edge — continuous curvature (G2) look — with no animation or
 //! extra render passes.
 
 use std::ops::RangeInclusive;
@@ -18,7 +18,7 @@ use eframe::egui::{
 
 use crate::mapper::LightbarColor;
 
-// -- Apple-inspired dark palette -------------------------------------------
+// -- Dark palette ----------------------------------------------------------
 
 /// Window background (near-black neutral).
 pub const BG: Color32 = Color32::from_rgb(17, 17, 19);
@@ -54,7 +54,7 @@ pub const ERROR_BG: Color32 = Color32::from_rgb(52, 30, 31);
 // -- G2 continuous-curvature rounded rectangles ----------------------------
 
 /// Superellipse exponent for the corner arcs. `2.0` would be a circular arc;
-/// `4.0` gives the fuller Apple-style squircle with curvature easing to zero
+/// `4.0` gives the fuller squircle with curvature easing to zero
 /// at the straight edges (G2 continuity).
 const SQUIRCLE_EXPONENT: f32 = 4.0;
 /// Samples per corner arc (4 corners => 32-point convex polygon).
@@ -120,7 +120,7 @@ pub fn paint_squircle(painter: &Painter, rect: Rect, radius: f32, fill: Color32,
 // -- Theme ------------------------------------------------------------------
 
 /// Configure a calm dark theme: neutral surfaces, rounded controls, subtle
-/// borders and Apple system accent colors. Zero animation / repaint cost.
+/// borders and system accent colors. Zero animation / repaint cost.
 pub fn install_style(ctx: &Context) {
     let mut style = (*ctx.style()).clone();
     let mut v = egui::Visuals::dark();
@@ -306,7 +306,7 @@ pub fn text_button(ui: &mut Ui, label: &str, font_size: f32, color: Color32) -> 
 
 // -- Toggles ----------------------------------------------------------------
 
-/// Paint an Apple-style squircle toggle switch for `rect` (e.g. 40×24).
+/// Paint a squircle toggle switch for `rect` (e.g. 40×24).
 pub fn paint_toggle(painter: &Painter, rect: Rect, on: bool) {
     let track_fill = if on {
         GREEN
