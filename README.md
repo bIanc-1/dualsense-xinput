@@ -19,14 +19,6 @@ DualSense (HID) ──► input thread ──► mapping/profiles ──► ViGE
       └── shared profile (versioned) ── egui UI + tray flyout (repaints on change only)
 ```
 
-## Screenshots
-
-<p align="center">
-  <img src="docs/main-window.png" alt="Main window" width="330">
-  &nbsp;&nbsp;&nbsp;
-  <img src="docs/tray-flyout.png" alt="Tray flyout" width="235">
-</p>
-
 ## Features
 
 - **Plug-and-play translation** — DualSense sticks, D-pad, face/shoulder
@@ -220,7 +212,6 @@ src/
   vigem.rs        minimal dynamic FFI to ViGEmClient.dll (virtual XInput)
   tray.rs         Win32 tray icon + hidden message window thread
   config.rs       %APPDATA%\DualSenseXInput\profile.toml load/save
-docs/             README screenshots
 build.rs          copies bundled ViGEmClient.dll + licence into target\<profile>\
 ViGEmClient.dll   x64 build of official ViGEmClient (MIT), loaded from app dir
 ViGEmClient.LICENSE.txt
