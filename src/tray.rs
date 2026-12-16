@@ -89,7 +89,7 @@ fn state() -> TrayState {
 
 fn tooltip(s: &TrayState) -> String {
     format!(
-        "DualSense → Xbox 360 — Translation: {}",
+        "DualSense → XInput — Translation: {}",
         if s.active { "On" } else { "Off" }
     )
 }

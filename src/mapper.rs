@@ -1,11 +1,11 @@
 //! Input mapping: a [`Profile`] turns a parsed DualSense state into an
-//! Xbox 360 report. Pure functions only — unit-tested, no I/O, no allocation
+//! XInput report. Pure functions only — unit-tested, no I/O, no allocation
 //! on the hot path.
 
 use serde::{Deserialize, Serialize};
 
 use crate::ds5::DsState;
-use crate::vigem::{self, Xbox360Report};
+use crate::vigem::{self, XInputReport};
 
 // ---------------------------------------------------------------------------
 // Enums used both as settings and as TOML values.
@@ -402,7 +402,7 @@ fn map_stick(x_raw: u8, y_raw: u8, deadzone: f32, flip_y: bool) -> (i16, i16) {
 }
 
 /// Map one analog trigger pressure (0..=255 from the DualSense report) to
-/// the Xbox 360 trigger value (0..=255).
+/// the XInput trigger value (0..=255).
 ///
 /// With the default settings (threshold `0.0`, linear curve) this is an exact
 /// 1:1 pass-through of the 8-bit analog value — no deadzone, no rescaling,
@@ -440,7 +440,7 @@ fn dpad_bits(hat: u8) -> u16 {
     }
 }
 
-fn apply_action(report: &mut Xbox360Report, action: XboxAction, pressed: bool) {
+fn apply_action(report: &mut XInputReport, action: XboxAction, pressed: bool) {
     if !pressed {
         return;
     }
@@ -452,7 +452,7 @@ fn apply_action(report: &mut Xbox360Report, action: XboxAction, pressed: bool) {
 }
 
 /// Full translation of one DualSense state. Allocation-free.
-pub fn map(profile: &Profile, ds: &DsState) -> Xbox360Report {
+pub fn map(profile: &Profile, ds: &DsState) -> XInputReport {
     let (lx, ly, l_click) = if profile.swap_sticks {
         (ds.rx, ds.ry, ds.r3)
     } else {
@@ -467,7 +467,7 @@ pub fn map(profile: &Profile, ds: &DsState) -> Xbox360Report {
     let (thumb_lx, thumb_ly) = map_stick(lx, ly, profile.left_deadzone, true);
     let (thumb_rx, thumb_ry) = map_stick(rx, ry, profile.right_deadzone, !profile.invert_right_y);
 
-    let mut report = Xbox360Report {
+    let mut report = XInputReport {
         buttons: dpad_bits(ds.dpad),
         left_trigger: map_trigger(ds.l2, profile.trigger_threshold, profile.trigger_curve),
         right_trigger: map_trigger(ds.r2, profile.trigger_threshold, profile.trigger_curve),
@@ -573,7 +573,7 @@ mod tests {
         assert_eq!(p.trigger_curve, TriggerCurve::Linear);
 
         // Every intermediate pressure, including the lightest touch (1), is
-        // passed through to the virtual Xbox 360 trigger exactly unchanged.
+        // passed through to the virtual XInput trigger exactly unchanged.
         for v in [0u8, 1, 2, 5, 13, 32, 64, 100, 128, 137, 200, 254, 255] {
             let mut ds = centred();
             ds.l2 = v;

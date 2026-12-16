@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use hidapi::{BusType, DeviceInfo, HidApi};
 
 use crate::mapper::{self, Profile};
-use crate::vigem::{VirtualPad, Xbox360Report};
+use crate::vigem::{VirtualPad, XInputReport};
 
 pub const SONY_VID: u16 = 0x054C;
 pub const DUALSENSE_PIDS: [u16; 2] = [0x0CE6, 0x0DF2]; // DualSense, DualSense Edge
@@ -234,7 +234,7 @@ pub fn run(shared: Arc<Shared>, stop: Arc<AtomicBool>, ctx: egui::Context) {
         if pad.is_none() && Instant::now() >= next_pad_attempt {
             match VirtualPad::create() {
                 Ok(p) => {
-                    let _ = p.update(Xbox360Report::default());
+                    let _ = p.update(XInputReport::default());
                     pad = Some(p);
                     set_error(&shared, &ctx, None);
                     set_running(&shared, &ctx, true, true);
@@ -302,7 +302,7 @@ pub fn run(shared: Arc<Shared>, stop: Arc<AtomicBool>, ctx: egui::Context) {
         set_connected(&shared, &ctx, true, &found.label);
 
         let mut buf = [0u8; 128];
-        let mut last_sent: Option<Xbox360Report> = None;
+        let mut last_sent: Option<XInputReport> = None;
         let mut last_report_at = Instant::now();
         let mut update_err: Option<u32> = None;
 
@@ -381,7 +381,7 @@ pub fn run(shared: Arc<Shared>, stop: Arc<AtomicBool>, ctx: egui::Context) {
 
         // Disconnected (or stopping): centre the virtual sticks/buttons.
         if let Some(pad) = pad.as_ref() {
-            let _ = pad.update(Xbox360Report::default());
+            let _ = pad.update(XInputReport::default());
         }
         set_connected(&shared, &ctx, false, "");
         if let Some(code) = update_err {
@@ -402,7 +402,7 @@ pub fn run(shared: Arc<Shared>, stop: Arc<AtomicBool>, ctx: egui::Context) {
     }
 
     if let Some(pad) = pad.as_ref() {
-        let _ = pad.update(Xbox360Report::default());
+        let _ = pad.update(XInputReport::default());
     }
     set_running(&shared, &ctx, false, false);
     // `pad` is unregistered and freed on drop, right here on the worker thread.

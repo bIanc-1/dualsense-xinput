@@ -506,7 +506,7 @@ impl eframe::App for App {
                             } else {
                                 (FAINT, "Stopped")
                             };
-                            widgets::status_line(ui, dot, "Virtual Xbox 360", detail);
+                            widgets::status_line(ui, dot, "Virtual XInput", detail);
 
                             if let Some(err) = &state.error {
                                 ui.add_space(8.0);

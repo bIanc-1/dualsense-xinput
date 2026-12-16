@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 fn main() -> eframe::Result<()> {
     let viewport = egui::ViewportBuilder::default()
-        .with_title("DualSense → Xbox 360")
+        .with_title("DualSense → XInput")
         // Sized to fit the status card, settings card and footer exactly
         // (no dead space, no scrollbar at default size); still resizable,
         // scrolling if made shorter.
@@ -33,7 +33,7 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "DualSense → Xbox 360",
+        "DualSense → XInput",
         options,
         Box::new(|cc| Ok(Box::new(app::App::new(cc)))),
     )

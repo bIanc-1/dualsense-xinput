@@ -2,7 +2,7 @@
 name = "dualsense-xinput"
 version = "0.1.0"
 edition = "2021"
-description = "Lightweight DualSense to virtual Xbox 360 (ViGEmBus) translator"
+description = "Lightweight DualSense to virtual XInput (ViGEmBus) translator"
 license = "MIT"
 rust-version = "1.74"
 

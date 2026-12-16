@@ -11,7 +11,7 @@
 use std::ffi::{c_void, CString};
 use std::os::windows::ffi::OsStrExt;
 
-// Xbox 360 button bits (XUSB_GAMEPAD_*).
+// XInput button bits (XUSB_GAMEPAD_*).
 pub const BTN_DPAD_UP: u16 = 0x0001;
 pub const BTN_DPAD_DOWN: u16 = 0x0002;
 pub const BTN_DPAD_LEFT: u16 = 0x0004;
@@ -31,7 +31,7 @@ pub const BTN_Y: u16 = 0x8000;
 /// `X360_REPORT` from `Client.h`. `#[repr(C)]`, 12 bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Xbox360Report {
+pub struct XInputReport {
     pub buttons: u16,
     pub left_trigger: u8,
     pub right_trigger: u8,
@@ -48,7 +48,7 @@ type FnAlloc = unsafe extern "system" fn() -> *mut c_void;
 type FnFree = unsafe extern "system" fn(*mut c_void);
 type FnConnect = unsafe extern "system" fn(*mut c_void) -> u32;
 type FnTargetOp = unsafe extern "system" fn(*mut c_void, *mut c_void) -> u32;
-type FnTargetX360Update = unsafe extern "system" fn(*mut c_void, *mut c_void, Xbox360Report) -> u32;
+type FnTargetUpdate = unsafe extern "system" fn(*mut c_void, *mut c_void, XInputReport) -> u32;
 
 struct VigemApi {
     alloc: FnAlloc,
@@ -59,7 +59,7 @@ struct VigemApi {
     target_x360_alloc: FnAlloc,
     target_add: FnTargetOp,
     target_remove: FnTargetOp,
-    target_x360_update: FnTargetX360Update,
+    target_x360_update: FnTargetUpdate,
 }
 
 fn load_api() -> Result<VigemApi, String> {
@@ -152,7 +152,7 @@ pub fn error_name(code: u32) -> &'static str {
     }
 }
 
-/// One registered virtual Xbox 360 controller. Created, used and dropped
+/// One registered virtual XInput controller. Created, used and dropped
 /// entirely on the input-worker thread; never shared between threads.
 pub struct VirtualPad {
     api: VigemApi,
@@ -196,7 +196,7 @@ impl VirtualPad {
         }
     }
 
-    pub fn update(&self, report: Xbox360Report) -> Result<(), u32> {
+    pub fn update(&self, report: XInputReport) -> Result<(), u32> {
         // SAFETY: client/target are the live registered pair for `&self`.
         let err = unsafe { (self.api.target_x360_update)(self.client, self.target, report) };
         if err == VIGEM_ERROR_NONE {
@@ -231,6 +231,6 @@ mod tests {
     #[test]
     fn report_layout_matches_client_h() {
         // USHORT + UCHAR + UCHAR + 4*SHORT, alignment 2.
-        assert_eq!(std::mem::size_of::<Xbox360Report>(), 12);
+        assert_eq!(std::mem::size_of::<XInputReport>(), 12);
     }
 }

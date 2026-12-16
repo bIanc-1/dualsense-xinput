@@ -1,4 +1,4 @@
-# DualSense → Xbox 360
+# DualSense → XInput
 
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6)
 ![Rust](https://img.shields.io/badge/rust-1.74%2B-orange)
@@ -7,13 +7,13 @@
 
 A lightweight Windows translator that turns a PlayStation **DualSense** (or
 DualSense Edge) controller — over **USB or Bluetooth** — into a virtual
-**Xbox 360** controller via [ViGEmBus](https://vigem.org), in the spirit of DSX
+**XInput** controller via [ViGEmBus](https://vigem.org), in the spirit of DSX
 but built to sip resources: Rust + egui, one small input thread, event-driven
 rendering, a minimal, easy-to-use tray flyout, and real-time DualSense
 lightbar control.
 
 ```
-DualSense (HID) ──► input thread ──► mapping/profiles ──► ViGEmBus ──► virtual Xbox 360
+DualSense (HID) ──► input thread ──► mapping/profiles ──► ViGEmBus ──► virtual XInput
       ▲                 │
       │                 └── lightbar output reports (USB 0x02 / BT 0x31 + CRC)
       └── shared profile (versioned) ── egui UI + tray flyout (repaints on change only)
@@ -30,7 +30,7 @@ DualSense (HID) ──► input thread ──► mapping/profiles ──► ViGE
 ## Features
 
 - **Plug-and-play translation** — DualSense sticks, D-pad, face/shoulder
-  buttons and analog triggers become a standard Xbox 360 pad that games
+  buttons and analog triggers become a standard XInput pad that games
   already understand.
 - **USB & Bluetooth** — reads both USB (`0x01`) and Bluetooth (`0x31`)
   DualSense input reports, with automatic hot-plug/reconnect.
@@ -58,14 +58,14 @@ DualSense (HID) ──► input thread ──► mapping/profiles ──► ViGE
 
 1. **Install the ViGEmBus driver** (1.17 or newer) from
    <https://vigem.org>. This kernel driver is what lets Windows games see the
-   virtual Xbox 360 controller. No other runtime is needed.
-2. Download the latest `DualSense-to-Xbox-360-*-win64.zip` from the
+   virtual XInput controller. No other runtime is needed.
+2. Download the latest `DualSense-to-XInput-*-win64.zip` from the
    **Releases** page and extract it to any folder.
-3. Keep **both** `DualSense to Xbox 360.exe` and `ViGEmClient.dll` in the same
+3. Keep **both** `DualSense to XInput.exe` and `ViGEmClient.dll` in the same
    folder, then run the `.exe`. No admin rights are required.
 4. Connect your DualSense (USB cable or Bluetooth pairing in Windows
    Settings). Translation autostarts when the ViGEmBus driver is detected —
-   look for the new Xbox 360 controller in `joy.cpl` or in-game.
+   look for the new XInput controller in `joy.cpl` or in-game.
 
 > **Why is `ViGEmClient.dll` included?** ViGEmBus installers ship only the
 > kernel driver; apps are expected to ship the user-mode client DLL. This
@@ -79,7 +79,7 @@ DualSense (HID) ──► input thread ──► mapping/profiles ──► ViGE
 ### Main window
 
 - **Status card** — DualSense connection and transport, battery level and
-  charging state when reported, virtual Xbox 360 readiness, plain-language
+  charging state when reported, virtual XInput readiness, plain-language
   errors, and one prominent **Start Translation / Stop Translation** button.
 - **Settings card** — profile preset picker (`Default`, `Precision`,
   `Relaxed`, `Left-hand`), left/right stick deadzone sliders, trigger
@@ -115,7 +115,7 @@ the DualSense in this version.
 
 ### Default mapping
 
-| DualSense | Xbox 360 |
+| DualSense | XInput |
 |---|---|
 | Cross / Circle / Square / Triangle | A / B / X / Y |
 | L1 / R1 | LB / RB |
@@ -130,7 +130,7 @@ the DualSense in this version.
 ### Triggers (L2 / R2)
 
 The true 8-bit analog pressure (0–255) is read from the DualSense input report
-and, by default, passed **1:1 and linearly** to the virtual Xbox 360 triggers:
+and, by default, passed **1:1 and linearly** to the virtual XInput triggers:
 threshold `0.0`, curve `Linear`, so a light touch registers immediately and
 every intermediate pull is forwarded unchanged — nothing snaps partial values
 to 0 or 255, and the digital click bits do not override the analog value.
@@ -214,7 +214,7 @@ src/
   input_worker.rs dedicated translation thread + lightbar output + shared state
   ds5.rs          DualSense HID parser + output reports (USB 0x02 / BT 0x31 + CRC)
   mapper.rs       profiles (incl. lightbar color/brightness), deadzone/trigger math
-  vigem.rs        minimal dynamic FFI to ViGEmClient.dll (virtual Xbox 360)
+  vigem.rs        minimal dynamic FFI to ViGEmClient.dll (virtual XInput)
   tray.rs         Win32 tray icon + hidden message window thread
   config.rs       %APPDATA%\DualSenseXInput\profile.toml load/save
 docs/             README screenshots
@@ -230,7 +230,7 @@ ViGEmClient.LICENSE.txt
 | *"ViGEmClient.dll not found"* | The client DLL must sit **next to the `.exe`** (the repo ships it at the project root; `build.rs` copies it into `target\release` on every build). If you copied only the `.exe` somewhere, copy `ViGEmClient.dll` alongside it too. Also install ViGEmBus 1.17+. |
 | *"vigem_connect failed: VIGEM_ERROR_BUS_NOT_FOUND"* | ViGEmBus driver missing or not started — install/repair ViGEmBus 1.17+ (1.22.0 works). Device Manager shows it as *Nefarius Virtual Gamepad Emulation Bus*. The worker retries every 3 s, so no restart is needed after installing. |
 | *"missing export …"* | A wrong or 32-bit `ViGEmClient.dll` is next to the exe. Use the x64 DLL from this repository/release zip. |
-| Virtual pad never appears in games | Translation must be started (autostart only fires when the driver probe passes). Check `joy.cpl` shows an Xbox 360 controller. |
+| Virtual pad never appears in games | Translation must be started (autostart only fires when the driver probe passes). Check `joy.cpl` shows an XInput controller. |
 | DualSense not detected | Try USB first (most reliable). For Bluetooth: pair in Windows Settings → Bluetooth, wake the pad with the PS button, and make sure no other app (Steam Input, DSX…) has it open exclusively. |
 | Sticks drift | Raise the stick deadzone slider, or pick the *Relaxed* profile. |
 | Trigger acts too early/late | The default is exact 1:1 analog pass-through (threshold 0.0, linear). Only if you changed *Trigger threshold* / *Trigger curve* does any reshaping apply — set threshold back to 0.0 and curve to Linear for natural behaviour. |
@@ -245,7 +245,7 @@ ViGEmClient.LICENSE.txt
 - Run a single instance (no instance guard yet; two copies would fight over
   the same HID device and virtual pad).
 - Rumble, player LEDs, touchpad gestures and mic are **not** forwarded — game
-  output is a plain Xbox 360 pad (buttons, analog sticks, analog triggers,
+  output is a plain XInput pad (buttons, analog sticks, analog triggers,
   D-pad). The DualSense lightbar RGB/brightness *is* driven by this app; other
   apps that also write DualSense output reports may conflict with it.
 - Bluetooth full-rate (`0x31`) reports are requested on connect; stacks that
