@@ -7,7 +7,7 @@
 
 A lightweight Windows translator that turns a PlayStation **DualSense** (or
 DualSense Edge) controller — over **USB or Bluetooth** — into a virtual
-**XInput** controller via [ViGEmBus](https://vigem.org), a focused, lightweight
+**XInput** controller via [ViGEmBus](https://github.com/nefarius/ViGEmBus), a focused, lightweight
 alternative built to sip resources: **around 5 MB of RAM**, Rust + egui with a
 tiny CPU software renderer, one small input thread, event-driven
 rendering, a minimal, easy-to-use tray flyout, and real-time DualSense
@@ -23,9 +23,7 @@ DualSense (HID) ──► input thread ──► mapping/profiles ──► ViGE
 ## Screenshots
 
 <p align="center">
-  <img src="docs/main-window.png" alt="Main window" width="330">
-  &nbsp;&nbsp;&nbsp;
-  <img src="docs/tray-flyout.png" alt="Tray flyout" width="235">
+  <img src="docs/screenshot.png" alt="DualSense → XInput main window and tray flyout" width="900">
 </p>
 
 ## Features
@@ -58,7 +56,7 @@ DualSense (HID) ──► input thread ──► mapping/profiles ──► ViGE
 ## Download & install (prebuilt)
 
 1. **Install the ViGEmBus driver** (1.17 or newer) from
-   <https://vigem.org>. This kernel driver is what lets Windows games see the
+   <https://github.com/nefarius/ViGEmBus>. This kernel driver is what lets Windows games see the
    virtual XInput controller. No other runtime is needed.
 2. Download the latest `DualSense-to-XInput-*-win64.zip` from the
    **Releases** page and extract it to any folder.
@@ -221,7 +219,7 @@ src/
   vigem.rs        minimal dynamic FFI to ViGEmClient.dll (virtual XInput)
   tray.rs         Win32 tray icon + hidden message window thread
   config.rs       %APPDATA%\DualSenseXInput\profile.toml load/save
-docs/             README screenshots
+docs/             README screenshot
 build.rs          copies bundled ViGEmClient.dll + licence into target\<profile>\
 ViGEmClient.dll   x64 build of official ViGEmClient (MIT), loaded from app dir
 ViGEmClient.LICENSE.txt
@@ -263,7 +261,7 @@ ViGEmClient.LICENSE.txt
   [Nefarius ViGEmClient](https://github.com/nefarius/ViGEmClient), MIT — see
   [`ViGEmClient.LICENSE.txt`](ViGEmClient.LICENSE.txt).
 - **ViGEmBus driver:** installed separately by the user from
-  <https://vigem.org>.
+  <https://github.com/nefarius/ViGEmBus>.
 - Not affiliated with Sony Interactive Entertainment or Microsoft.
   DualSense, PlayStation, Xbox and Windows are trademarks of their respective
   owners.

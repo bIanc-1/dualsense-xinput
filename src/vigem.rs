@@ -73,7 +73,7 @@ fn load_api() -> Result<VigemApi, String> {
     let lib = unsafe { LoadLibraryW(dll_name.as_ptr()) };
     if lib.is_null() {
         return Err("ViGEmClient.dll not found — install the ViGEmBus driver \
-             (https://vigem.org, ViGEmBus 1.17+) and restart translation."
+             (https://github.com/nefarius/ViGEmBus, ViGEmBus 1.17+) and restart translation."
             .to_string());
     }
 
